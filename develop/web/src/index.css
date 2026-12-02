@@ -1,0 +1,49 @@
+@import url("https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap");
+@import "tailwindcss";
+
+@layer base {
+  html {
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    scroll-behavior: smooth;
+  }
+
+  body {
+    min-width: 320px;
+    background: #f6f8f7;
+    font-family: "Manrope", system-ui, sans-serif;
+  }
+
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+  }
+
+  button,
+  select {
+    cursor: pointer;
+  }
+
+  /* Foco visible para quien navega con teclado */
+  :where(a, button, select, summary):focus-visible {
+    outline: 2px solid #6658d9;
+    outline-offset: 2px;
+  }
+
+  ::selection {
+    background: #dcd8ff;
+    color: #302877;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
