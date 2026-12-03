@@ -3,7 +3,7 @@
 React 19 + Vite + Tailwind CSS v4. En Docker se compila y se sirve con nginx (servicio `web`).
 
 ## Con Docker (recomendado)
-Desde la carpeta raíz del proyecto: `docker compose up -d --build` y abrir http://localhost:8000
+Desde la carpeta raíz del proyecto: `docker compose --env-file .env -f develop/docker-compose.yml up -d --build` y abrir http://localhost:8000
 
 ## En local (sin Docker)
 ```bash

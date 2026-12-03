@@ -2,7 +2,7 @@
 
 Proyecto educativo para simular la infraestructura de una tienda y practicar administracion de bases de datos.
 
-> **Estado actual:** este repositorio configura servicios de infraestructura con Docker Compose, pero todavia no contiene el codigo de una tienda funcional, su esquema SQL ni una carga inicial de datos. La aplicacion usa `traefik/whoami` como imagen de prueba por defecto.
+> **Estado actual:** este repositorio configura servicios de infraestructura con Docker Compose, pero todavia no contiene el codigo de una tienda funcional. En el primer inicio de PostgreSQL se crean el esquema y datos sinteticos de catalogo; la aplicacion usa `traefik/whoami` como imagen de prueba por defecto.
 
 ## Requisitos
 
@@ -100,7 +100,7 @@ docker compose --env-file .env -f develop/docker-compose.yml up -d
 
 ### Usar el Launcher
 
-`develop/Launcher.sh` es un script Bash que busca el Compose junto al propio script, carga el `.env` de la raiz, baja los contenedores del proyecto y despues ejecuta `up` en primer plano.
+`develop/Launcher.sh` es un script Bash que busca el Compose junto al propio script, carga el `.env` de la raiz, baja los contenedores del proyecto y despues ejecuta `up --build` en primer plano. Esto reconstruye la web si cambiaste su codigo.
 
 Desde Git Bash, WSL, macOS o Linux, situado en la raiz:
 
@@ -159,7 +159,7 @@ Redis y PgBouncer son accesibles desde las redes internas de Docker, no mediante
 - **Pasarela de pago:** otro `whoami` de demostracion; no es una pasarela real.
 - **Prometheus y Grafana:** herramientas de monitoreo. No hay paneles ni integracion de metricas de la aplicacion preconfigurados.
 
-Compose crea varias redes para separar trafico publico, aplicacion, datos y bases de datos. Tambien crea volumenes para Redis y Neo4j.
+Compose crea varias redes para separar trafico publico, aplicacion, datos y bases de datos. Tambien crea volumenes con nombre para PostgreSQL, Redis y Neo4j.
 
 ### Sustituir la aplicacion de prueba
 
@@ -167,11 +167,23 @@ Para usar una imagen propia, asignala a `APP_IMAGE` en `.env` y confirma que el 
 
 ## Datos y carga inicial
 
-PostgreSQL se crea con una base vacia: el repositorio actual no contiene un esquema SQL ni datos iniciales. Aunque `pgloader` esta definido como servicio opcional bajo el perfil `carga`, necesita `develop/database/creacion.load`; ese archivo/directorio no esta incluido actualmente. Por tanto, la carga con pgloader no esta lista hasta que se agregue ese archivo y la fuente de datos correspondiente.
+En el primer inicio, si el volumen `postgres_data` esta vacio, la imagen oficial de PostgreSQL ejecuta en orden los scripts de `develop/database/init`: `01_extensions.sql`, `02_schema.sql` y `03_seed.sql`. Esto crea las tablas y agrega una institucion, areas, cursos y un periodo sinteticos; no crea usuarios ni contrasenas de prueba. Los scripts de inicializacion solo se ejecutan una vez por volumen. `Launcher.sh` conserva el volumen al bajar y volver a levantar los contenedores, asi que no duplica datos ni reinicia la base.
+
+Para cambiar un esquema que ya fue inicializado, agrega una migracion SQL versionada en lugar de editar los scripts iniciales y esperar que se vuelvan a ejecutar.
+
+El esquema incluye politicas RLS por institucion, pero la configuracion actual conecta con `POSTGRES_USER`, que es administrador y puede omitir esas politicas. Antes de conectar una aplicacion real, crea un rol de minimo privilegio y configura la institucion en cada transaccion. Asimismo, `cupo_ocupado` aun no se sincroniza automaticamente con las inscripciones; la logica de reservas debe actualizarlo de forma transaccional antes de habilitar inscripciones reales.
+
+`pgloader` sigue siendo opcional bajo el perfil `carga`, pero necesita `develop/database/creacion.load` y la fuente de datos correspondiente; ese archivo no esta incluido.
+
+### ETL del CSV
+
+Compose tiene un servicio puntual bajo el perfil `etl`. Usa Python con Psycopg, espera a que PostgreSQL este saludable y monta `develop/etl` en solo lectura; el CSV se excluye de la imagen. El servicio espera que escribas `develop/etl/etl.py`; ese programa aun no esta creado y, por eso, el comando todavia no se puede ejecutar con exito.
+
+Cuando el ETL este implementado, se podra invocar manualmente desde la raiz con `docker compose --env-file .\\.env -f .\\develop\\docker-compose.yml --profile etl run --rm etl` en PowerShell, o con `docker compose --env-file .env -f develop/docker-compose.yml --profile etl run --rm etl` en Bash. Primero lo probaremos manualmente; despues podremos hacer que `Launcher.sh` lo invoque una sola vez mediante un registro de importaciones, sin duplicar datos en cada reinicio.
 
 No se define un proceso que cree automaticamente colas SQS, buckets S3 u otros recursos en MiniStack. La configuracion tampoco cambia las credenciales de desarrollo por credenciales de produccion.
 
-Se declaran volumenes con nombre para Redis y Neo4j. PostgreSQL no tiene un volumen con nombre definido en este Compose, asi que no asumas que sus datos se conservaran de forma segura al recrear contenedores. No uses este entorno como almacenamiento de datos importante.
+Los datos de PostgreSQL, Redis y Neo4j persisten en volumenes con nombre al recrear contenedores. Como en cualquier entorno local, haz respaldos antes de cambios destructivos y no uses esta configuracion como almacenamiento de produccion.
 
 ## Detener y limpiar
 
@@ -189,7 +201,7 @@ docker compose --env-file .\.env -f .\develop\docker-compose.yml down
 docker compose --env-file .env -f develop/docker-compose.yml down
 ```
 
-Para borrar tambien los volumenes y sus datos, agrega `-v` a `down`. **Esto es destructivo:** elimina los datos persistidos de Redis y Neo4j, y los volumenes anonimos asociados a contenedores.
+Para borrar tambien los volumenes y sus datos, agrega `-v` a `down`. **Esto es destructivo:** elimina los datos persistidos de PostgreSQL, Redis y Neo4j. No lo uses como forma habitual de volver a ejecutar los scripts iniciales.
 
 ## Seguridad y uso previsto
 

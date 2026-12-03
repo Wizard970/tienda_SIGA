@@ -34,6 +34,7 @@ networks:
     internal: true      # sin salida a internet
 
 volumes:
+  postgres_data:
   redisdata:
   neo4j_data:
   neo4j_logs:
@@ -98,6 +99,9 @@ services:
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       POSTGRES_DB: ${POSTGRES_DB}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./database/init:/docker-entrypoint-initdb.d:ro
     healthcheck:          # lo esperan pgbouncer y pgloader
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
       interval: 5s
@@ -120,6 +124,26 @@ services:
         echo "Ejecutando pgloader."
         pgloader ./data/creacion.load
     networks: [red-ops]
+
+  etl:
+    profiles: [etl]
+    build: ./etl
+    working_dir: /app
+    command: ["python", "etl.py"]
+    environment:
+      PGHOST: postgres
+      PGPORT: "5432"
+      PGDATABASE: ${POSTGRES_DB}
+      PGUSER: ${POSTGRES_USER}
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      ETL_CSV_PATH: /app/data/siga_inscripciones_pagos.csv
+      ETL_MIGRATIONS_PATH: /migrations
+    volumes:
+      - ./etl:/app:ro
+      - ./database/migrations:/migrations:ro
+    depends_on:
+      postgres: { condition: service_healthy }
+    networks: [red-db]
 
   neo4j:
     image: neo4j:5

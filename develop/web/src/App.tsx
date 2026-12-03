@@ -109,7 +109,7 @@ type ApiState =
   | { kind: "online"; replica: string; ms: number }
   | { kind: "offline" };
 
-/observa que replica respondio
+// Observa que réplica respondió.
 function useApiStatus() {
   const [state, setState] = useState<ApiState>({ kind: "checking" });
 
