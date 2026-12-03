@@ -9,7 +9,7 @@
 
 # Las anclas de YAML deben definirse ANTES de usarse
 x-app-env: &app-env
-  DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@pgbouncer:6432/${POSTGRES_DB}   # TEMPORAL: luego rol siga_app
+  DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@pgbouncer:5432/${POSTGRES_DB}   # TEMPORAL: luego rol siga_app
   REDIS_URL: redis://redis:6379
   AWS_ENDPOINT_URL: http://ministack:4566
   AWS_REGION: us-east-1
@@ -38,6 +38,9 @@ volumes:
   redisdata:
   neo4j_data:
   neo4j_logs:
+  databasus_data:
+  ministack_state:     
+  ministack_s3:        
 
 # Configuraciones escritaspodemos usar otros archivos para
 configs:
@@ -157,6 +160,23 @@ services:
       - neo4j_data:/data
       - neo4j_logs:/logs
     networks: [red-ops]
+
+  #No es como tal una base de datos, es para los respaldos pero pues aja
+  databasus:
+    image: databasus/databasus:latest
+    container_name: databasussiga
+    restart: unless-stopped
+    ports:
+      - "4005:4005"
+    environment:
+      - ADMIN_NAME=${DATABASUS_NAME}
+      - ADMIN_EMAIL=${DATABASUS_EMAIL}
+      - ADMIN_PASSWORD=${DATABASUS_PASSWORD}
+    volumes:
+      - databasus_data:/databasus-data
+    networks: [red-db, red-ops]  
+
+
  
   # SUBRED PÚBLICA 
   web:                    # sitio web (origen estático del CDN)
@@ -252,6 +272,18 @@ services:
       interval: 5s
       timeout: 3s
       retries: 5
+    environment:
+      PERSIST_STATE: "1"
+      S3_PERSIST: "1"
+      STATE_DIR: /data/state
+      S3_DATA_DIR: /data/s3
+      AWS_ENDPOINT_URL: http://ministack:4566
+      AWS_REGION: us-east-1
+      AWS_ACCESS_KEY_ID: test
+      AWS_SECRET_ACCESS_KEY: test
+    volumes:
+      - ministack_state:/data/state
+      - ministack_s3:/data/s3
     networks: [red-ops, red-app]
 
   stackport:              # consola visual de los recursos de MiniStack
@@ -284,3 +316,4 @@ services:
     ports:
       - "3000:3000"
     networks: [red-ops]
+
