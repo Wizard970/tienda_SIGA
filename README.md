@@ -177,9 +177,43 @@ El esquema incluye politicas RLS por institucion, pero la configuracion actual c
 
 ### ETL del CSV
 
-Compose tiene un servicio puntual bajo el perfil `etl`. Usa Python con Psycopg, espera a que PostgreSQL este saludable y monta `develop/etl` en solo lectura; el CSV se excluye de la imagen. El servicio espera que escribas `develop/etl/etl.py`; ese programa aun no esta creado y, por eso, el comando todavia no se puede ejecutar con exito.
+El ETL y el CSV maestro de datos ficticios se ejecutan por separado. Los comandos siguientes se deben ejecutar desde la raiz del repositorio y requieren Docker Desktop iniciado y el archivo `.env` configurado.
 
-Cuando el ETL este implementado, se podra invocar manualmente desde la raiz con `docker compose --env-file .\\.env -f .\\develop\\docker-compose.yml --profile etl run --rm etl` en PowerShell, o con `docker compose --env-file .env -f develop/docker-compose.yml --profile etl run --rm etl` en Bash. Primero lo probaremos manualmente; despues podremos hacer que `Launcher.sh` lo invoque una sola vez mediante un registro de importaciones, sin duplicar datos en cada reinicio.
+#### Generar el CSV maestro
+
+Este paso crea `develop/etl/data/demo_operational_seed.csv` con 1,000 registros por tabla operativa:
+
+**Windows PowerShell**
+
+```powershell
+python .\develop\etl\seed_demo_data.py generate
+```
+
+**macOS, Linux, Git Bash o WSL**
+
+```bash
+python ./develop/etl/seed_demo_data.py generate
+```
+
+#### Cargar el CSV maestro en PostgreSQL
+
+Despues de generar el archivo, ejecuta:
+
+**Windows PowerShell**
+
+```powershell
+docker compose --env-file .\.env -f .\develop\docker-compose.yml --profile etl run --build --rm --entrypoint python etl seed_demo_data.py load
+```
+
+**macOS, Linux, Git Bash o WSL**
+
+```bash
+docker compose --env-file .env -f ./develop/docker-compose.yml --profile etl run --build --rm --entrypoint python etl seed_demo_data.py load
+```
+
+Compose inicia PostgreSQL si hace falta y espera a que este saludable. La carga valida el archivo, inserta sus filas en una transaccion y muestra el total de cada tabla. Es aditiva e idempotente: no borra datos y volver a ejecutarla no duplica los registros de prueba.
+
+Para cargar el CSV original de inscripciones y pagos, ejecuta `docker compose --env-file .\.env -f .\develop\docker-compose.yml --profile etl run --build --rm etl` en PowerShell, o `docker compose --env-file .env -f ./develop/docker-compose.yml --profile etl run --build --rm etl` en Bash. Los detalles estan en [develop/etl/README.md](./develop/etl/README.md).
 
 No se define un proceso que cree automaticamente colas SQS, buckets S3 u otros recursos en MiniStack. La configuracion tampoco cambia las credenciales de desarrollo por credenciales de produccion.
 
