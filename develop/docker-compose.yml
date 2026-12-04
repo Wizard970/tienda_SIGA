@@ -339,5 +339,5 @@ services:
     image: grafana/grafana
     ports:
       - "3000:3000"
-    networks: [red-ops]
+    networks: [red-ops,red-db] #se agrego que grafana pudiera ver a postgres, hasta este momento no se habian hecho las pruebas  
 
