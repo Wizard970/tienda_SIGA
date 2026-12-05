@@ -217,14 +217,26 @@ Para cargar el CSV original de inscripciones y pagos, ejecuta `docker compose --
 
 No se define un proceso que cree automaticamente colas SQS, buckets S3 u otros recursos en MiniStack. La configuracion tampoco cambia las credenciales de desarrollo por credenciales de produccion.
 
+```text
+|
+├── development/
+│   └── codigos_funcionales/      # Codigos para las metricas, seguridad y conexiones
+|       └── Codigos_observar_conexiones_con_Servicios
+```
+
+La creacion de un bucket se encuentra en codigos funcionales:
+funcionales -> codigos_observar_conexiones.
+
 Los datos de PostgreSQL, Redis y Neo4j persisten en volumenes con nombre al recrear contenedores. Como en cualquier entorno local, haz respaldos antes de cambios destructivos y no uses esta configuracion como almacenamiento de produccion.
 
 ## Ejecucion de ETL para neo4j
 
 Para ejecutar los scripts para transformar llos datos a un modelo no sql
 1.-Tener levantado el proyecto y haber ejecutado el comando ETL del csv (paso anterior)
-2.- Escribir el siguiente comando
-** docker compose --env-file ./develop/.env -f ./develop/docker-compose.yml --profile graph-etl run --build --rm graph-etl **
+2.- Escribir el siguiente comando:
+```bash
+docker compose --env-file ./develop/.env -f ./develop/docker-compose.yml --profile graph-etl run --build --rm graph-etl 
+```
 
 ## Detener y limpiar
 
