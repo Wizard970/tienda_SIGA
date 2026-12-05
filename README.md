@@ -219,6 +219,13 @@ No se define un proceso que cree automaticamente colas SQS, buckets S3 u otros r
 
 Los datos de PostgreSQL, Redis y Neo4j persisten en volumenes con nombre al recrear contenedores. Como en cualquier entorno local, haz respaldos antes de cambios destructivos y no uses esta configuracion como almacenamiento de produccion.
 
+## Ejecucion de ETL para neo4j
+
+Para ejecutar los scripts para transformar llos datos a un modelo no sql
+1.-Tener levantado el proyecto y haber ejecutado el comando ETL del csv (paso anterior)
+2.- Escribir el siguiente comando
+** docker compose --env-file ./develop/.env -f ./develop/docker-compose.yml --profile graph-etl run --build --rm graph-etl **
+
 ## Detener y limpiar
 
 Para detener y eliminar contenedores y redes sin pedir borrar los volumenes con nombre:
