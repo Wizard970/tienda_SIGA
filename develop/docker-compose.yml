@@ -9,7 +9,7 @@
 
 # Las anclas de YAML deben definirse ANTES de usarse
 x-app-env: &app-env
-  DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@pgbouncer:6432/${POSTGRES_DB}   # TEMPORAL: luego rol siga_app
+  DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@pgbouncer:5432/${POSTGRES_DB}   # TEMPORAL: luego rol siga_app
   REDIS_URL: redis://redis:6379
   AWS_ENDPOINT_URL: http://ministack:4566
   AWS_REGION: us-east-1
@@ -38,6 +38,9 @@ volumes:
   redisdata:
   neo4j_data:
   neo4j_logs:
+  databasus_data:
+  ministack_state:     
+  ministack_s3:        
 
 # Configuraciones escritaspodemos usar otros archivos para
 configs:
@@ -125,6 +128,38 @@ services:
         pgloader ./data/creacion.load
     networks: [red-ops]
 
+ 
+  neo4j:
+    image: neo4j:5
+    restart: unless-stopped
+    ports:
+      - "7474:7474"       # Interfaz web
+      - "7687:7687"       # Protocolo Bolt
+    environment:
+      - NEO4J_AUTH=neo4j/${NEO4J_PASSWORD}
+    volumes:
+      - neo4j_data:/data
+      - neo4j_logs:/logs
+    networks: [red-ops]
+
+  #No es como tal una base de datos, es para los respaldos pero pues aja
+  databasus:
+    image: databasus/databasus:latest
+    container_name: databasussiga
+    restart: unless-stopped
+    ports:
+      - "4005:4005"
+    environment:
+      - ADMIN_NAME=${DATABASUS_NAME}
+      - ADMIN_EMAIL=${DATABASUS_EMAIL}
+      - ADMIN_PASSWORD=${DATABASUS_PASSWORD}
+    volumes:
+      - databasus_data:/databasus-data
+    networks: [red-db, red-ops]  
+
+#etl's
+
+
   etl:
     profiles: [etl]
     build: ./etl
@@ -145,18 +180,26 @@ services:
       postgres: { condition: service_healthy }
     networks: [red-db]
 
-  neo4j:
-    image: neo4j:5
-    restart: unless-stopped
-    ports:
-      - "7474:7474"       # Interfaz web
-      - "7687:7687"       # Protocolo Bolt
+  graph-etl:
+    profiles: [graph-etl]
+    build: ./etl
+    working_dir: /app
+    command: ["python", "SQL_a_neo4j.py"]
     environment:
-      - NEO4J_AUTH=none
+      PGHOST: postgres
+      PGPORT: "5432"
+      PGDATABASE: ${POSTGRES_DB}
+      PGUSER: ${POSTGRES_USER}
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      NEO4J_URI: bolt://neo4j:7687
+      NEO4J_USER: ${NEO4J_USER:-neo4j}
+      NEO4J_PASSWORD: ${NEO4J_PASSWORD:-}
     volumes:
-      - neo4j_data:/data
-      - neo4j_logs:/logs
-    networks: [red-ops]
+      - ./etl:/app:ro
+    depends_on:
+      postgres: { condition: service_healthy }
+      neo4j: { condition: service_started }
+    networks: [red-db, red-ops]
  
   # SUBRED PÚBLICA 
   web:                    # sitio web (origen estático del CDN)
@@ -251,7 +294,20 @@ services:
       test: [ "CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:4566/_ministack/health')" ]
       interval: 5s
       timeout: 3s
-      retries: 5
+      retries: 20 #esto tambien es para debuggear
+      start_period: 30s #me esta provocando errores y esto es debuggeo
+    environment:
+      PERSIST_STATE: "1"
+      S3_PERSIST: "1"
+      STATE_DIR: /data/state
+      S3_DATA_DIR: /data/s3
+      AWS_ENDPOINT_URL: http://ministack:4566
+      AWS_REGION: us-east-1
+      AWS_ACCESS_KEY_ID: test
+      AWS_SECRET_ACCESS_KEY: test
+    volumes:
+      - ministack_state:/data/state
+      - ministack_s3:/data/s3
     networks: [red-ops, red-app]
 
   stackport:              # consola visual de los recursos de MiniStack
@@ -284,3 +340,4 @@ services:
     ports:
       - "3000:3000"
     networks: [red-ops]
+
