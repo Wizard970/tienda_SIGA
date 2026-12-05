@@ -1,0 +1,343 @@
+# Redes:
+#   red-ops  : herramientas de monitoreo e inicialización del proyecto
+#   red-db   : subred de datos (bases de datos)
+#   red-data : subred privada de la información (envío de datos)
+#   red-app  : subred de app
+#   red-pub  : subred pública
+#   red-com  : salida de datos desde la red privada (NAT y pasarelas)
+
+
+# Las anclas de YAML deben definirse ANTES de usarse
+x-app-env: &app-env
+  DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@pgbouncer:5432/${POSTGRES_DB}   # TEMPORAL: luego rol siga_app
+  REDIS_URL: redis://redis:6379
+  AWS_ENDPOINT_URL: http://ministack:4566
+  AWS_REGION: us-east-1
+  AWS_ACCESS_KEY_ID: test
+  AWS_SECRET_ACCESS_KEY: test
+  SQS_QUEUE_PAGOS: http://ministack:4566/000000000000/pagos
+  SQS_QUEUE_NOTIFICACIONES: http://ministack:4566/000000000000/notificaciones
+  S3_BUCKET: siga-static
+  SES_FROM: no-reply@siga.local
+  PASARELA_URL: http://pasarela-mock:8080
+  WEBHOOK_SECRET: ${WEBHOOK_SECRET}
+  INTERNAL_TOKEN: ${INTERNAL_TOKEN}
+
+networks:
+  red-ops: {}
+  red-pub: {}
+  red-app: {}
+  red-com: {}
+  red-data:
+    internal: true      # sin salida a internet
+  red-db:
+    internal: true      # sin salida a internet
+
+volumes:
+  postgres_data:
+  redisdata:
+  neo4j_data:
+  neo4j_logs:
+  databasus_data:
+  ministack_state:     
+  ministack_s3:        
+
+# Configuraciones escritaspodemos usar otros archivos para
+configs:
+  alb_conf:
+    content: |
+      resolver 127.0.0.11 valid=5s ipv6=off;
+      server {
+        listen 8080;
+        location /internal/ { return 404; }
+        location = /healthz { return 200 'ok'; add_header Content-Type text/plain; }
+        location / {
+          set $$backend http://app:3000;
+          proxy_pass $$backend;
+          proxy_next_upstream error timeout http_502 http_503;
+          proxy_set_header Host $$host;
+          proxy_set_header X-Forwarded-For $$proxy_add_x_forwarded_for;
+          add_header X-Served-By $$upstream_addr always;
+        }
+      }
+  cdn_conf:
+    content: |
+      proxy_cache_path /var/cache/nginx levels=1:2 keys_zone=cdn:20m max_size=200m inactive=60m;
+      limit_req_zone $$binary_remote_addr zone=shield:10m rate=100r/s;
+      limit_req_status 429;
+      server {
+        listen 80;
+        location /api {
+          limit_req zone=shield burst=300 nodelay;
+          proxy_pass http://waf:8080;
+          proxy_set_header Host $$host;
+          proxy_set_header X-Real-IP $$remote_addr;
+          proxy_set_header X-Forwarded-For $$proxy_add_x_forwarded_for;
+        }
+        location / {
+          limit_req zone=shield burst=300 nodelay;
+          proxy_pass http://web:80;
+          proxy_cache cdn;
+          proxy_set_header Host $$host;
+          add_header X-Cache $$upstream_cache_status always;
+        }
+      }
+  prometheus_conf:
+    content: |
+      global:
+        scrape_interval: 15s
+      scrape_configs:
+        - job_name: prometheus
+          static_configs:
+            - targets: ['localhost:9090']
+
+services:
+ 
+  # BASE DE DATOS 
+  postgres:
+    image: postgres:16
+    ports:
+      - "1654:5432"       
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./database/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:          # lo esperan pgbouncer y pgloader
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 5s
+      retries: 20
+    restart: always
+    networks: [red-ops, red-db]
+
+  pgloader:               # carga la base. Se ejecuta a demanda: docker compose --profile carga up pgloader
+    profiles: [carga]     # necesita ./database/creacion.load; por eso no corre en el "up" normal
+    image: dimitri/pgloader
+    platform: linux/amd64
+    depends_on:
+      postgres: { condition: service_healthy }
+    volumes:
+      - ./database:/data
+    entrypoint:
+      - bash
+      - -c
+      - |
+        echo "Ejecutando pgloader."
+        pgloader ./data/creacion.load
+    networks: [red-ops]
+
+ 
+  neo4j:
+    image: neo4j:5
+    restart: unless-stopped
+    ports:
+      - "7474:7474"       # Interfaz web
+      - "7687:7687"       # Protocolo Bolt
+    environment:
+      - NEO4J_AUTH=neo4j/${NEO4J_PASSWORD}
+    volumes:
+      - neo4j_data:/data
+      - neo4j_logs:/logs
+    networks: [red-ops]
+
+  #No es como tal una base de datos, es para los respaldos pero pues aja
+  databasus:
+    image: databasus/databasus:latest
+    container_name: databasussiga
+    restart: unless-stopped
+    ports:
+      - "4005:4005"
+    environment:
+      - ADMIN_NAME=${DATABASUS_NAME}
+      - ADMIN_EMAIL=${DATABASUS_EMAIL}
+      - ADMIN_PASSWORD=${DATABASUS_PASSWORD}
+    volumes:
+      - databasus_data:/databasus-data
+    networks: [red-db, red-ops]  
+
+#etl's
+
+
+  etl:
+    profiles: [etl]
+    build: ./etl
+    working_dir: /app
+    command: ["python", "etl.py"]
+    environment:
+      PGHOST: postgres
+      PGPORT: "5432"
+      PGDATABASE: ${POSTGRES_DB}
+      PGUSER: ${POSTGRES_USER}
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      ETL_CSV_PATH: /app/data/siga_inscripciones_pagos.csv
+      ETL_MIGRATIONS_PATH: /migrations
+    volumes:
+      - ./etl:/app:ro
+      - ./database/migrations:/migrations:ro
+    depends_on:
+      postgres: { condition: service_healthy }
+    networks: [red-db]
+
+  graph-etl:
+    profiles: [graph-etl]
+    build: ./etl
+    working_dir: /app
+    command: ["python", "SQL_a_neo4j.py"]
+    environment:
+      PGHOST: postgres
+      PGPORT: "5432"
+      PGDATABASE: ${POSTGRES_DB}
+      PGUSER: ${POSTGRES_USER}
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      NEO4J_URI: bolt://neo4j:7687
+      NEO4J_USER: ${NEO4J_USER:-neo4j}
+      NEO4J_PASSWORD: ${NEO4J_PASSWORD:-}
+    volumes:
+      - ./etl:/app:ro
+    depends_on:
+      postgres: { condition: service_healthy }
+      neo4j: { condition: service_started }
+    networks: [red-db, red-ops]
+ 
+  # SUBRED PÚBLICA 
+  web:                    # sitio web (origen estático del CDN)
+    build: ./web
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/healthz || exit 1"]
+      interval: 5s
+      retries: 10
+    networks: [red-pub]
+
+  cdn:                    # simula CloudFront + Shield
+    image: nginx:1.27-alpine
+    ports: ["8000:80"]
+    configs:
+      - source: cdn_conf
+        target: /etc/nginx/conf.d/default.conf
+    depends_on:
+      waf: { condition: service_started }
+      web: { condition: service_healthy }
+    networks: [red-pub]
+
+  waf:                    # simula AWS WAF
+    image: owasp/modsecurity-crs:nginx
+    environment:
+      BACKEND: http://alb:8080
+      PORT: "8080"
+      PARANOIA: "1"
+      MODSEC_RULE_ENGINE: "On"
+    depends_on: [alb]
+    networks: [red-pub]
+
+  alb:                    # simula el balanceador
+    image: nginx:1.27-alpine
+    configs:
+      - source: alb_conf
+        target: /etc/nginx/conf.d/default.conf
+    networks: [red-pub, red-app]
+ 
+  # SUBRED DE APP 
+  app:                    # simula el autoscaling (réplicas). Por ahora, una imagen de prueba.
+    image: ${APP_IMAGE:-traefik/whoami}
+    deploy:
+      replicas: 2
+    environment:
+      <<: *app-env
+      WHOAMI_PORT_NUMBER: "3000"
+    depends_on:
+      redis: { condition: service_healthy }
+      pgbouncer: { condition: service_started }
+      ministack: { condition: service_healthy }
+    networks: [red-app, red-data, red-com]
+
+  redis:                  # no necesita simulación: es el real
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec"]
+    volumes: [redisdata:/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 10
+    networks: [red-data]
+
+  pgbouncer:              # no está en la arquitectura, pero optimiza el uso de conexiones
+    image: edoburu/pgbouncer:latest
+    environment:
+      DB_HOST: postgres
+      DB_PORT: "5432"      
+      DB_NAME: ${POSTGRES_DB}
+      DB_USER: ${POSTGRES_USER}          # TEMPORAL: cambiar a siga_app cuando exista el rol
+      DB_PASSWORD: ${POSTGRES_PASSWORD}
+      POOL_MODE: transaction
+      AUTH_TYPE: scram-sha-256
+      MAX_CLIENT_CONN: "500"
+      DEFAULT_POOL_SIZE: "20"
+    depends_on:
+      postgres: { condition: service_healthy }
+    networks: [red-data, red-db]
+
+  pasarela-mock:          # simula la pasarela (solo para tener el flujo completo). Por ahora, imagen de prueba.
+    image: traefik/whoami
+    environment:
+      WHOAMI_PORT_NUMBER: "8080"
+    ports: ["9091:8080"]
+    networks: [red-pub, red-com]
+ 
+  # AWS LOCAL: MiniStack (SQS, S3, Lambda, Scheduler, SES) y Stackport 
+  ministack:
+    image: ministackorg/ministack:latest
+    ports:
+      - "4566:4566"
+    healthcheck:
+      test: [ "CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:4566/_ministack/health')" ]
+      interval: 5s
+      timeout: 3s
+      retries: 20 #esto tambien es para debuggear
+      start_period: 30s #me esta provocando errores y esto es debuggeo
+    environment:
+      PERSIST_STATE: "1"
+      S3_PERSIST: "1"
+      STATE_DIR: /data/state
+      S3_DATA_DIR: /data/s3
+      AWS_ENDPOINT_URL: http://ministack:4566
+      AWS_REGION: us-east-1
+      AWS_ACCESS_KEY_ID: test
+      AWS_SECRET_ACCESS_KEY: test
+    volumes:
+      - ministack_state:/data/state
+      - ministack_s3:/data/s3
+    networks: [red-ops, red-app]
+
+  stackport:              # consola visual de los recursos de MiniStack
+    image: davireis/stackport:latest
+    ports:
+      - "8080:8080"
+    environment:
+      - AWS_ENDPOINT_URL=http://ministack:4566
+      - AWS_REGION=us-east-1
+      - AWS_ACCESS_KEY_ID=test
+      - AWS_SECRET_ACCESS_KEY=test
+    restart: unless-stopped
+    depends_on:
+      ministack:
+        condition: service_healthy
+    networks: [red-ops]
+ 
+  # MONITOREO 
+  prometheus:
+    image: prom/prometheus
+    ports:
+      - "9090:9090"
+    configs:
+      - source: prometheus_conf
+        target: /etc/prometheus/prometheus.yml
+    networks: [red-ops]
+
+  grafana:
+    image: grafana/grafana
+    ports:
+      - "3000:3000"
+    networks: [red-ops,red-db] #se agrego que grafana pudiera ver a postgres, hasta este momento no se habian hecho las pruebas  
+
